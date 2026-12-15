@@ -1,0 +1,8 @@
+{
+    global:
+        JNI_OnLoad;
+        JNI_OnUnload;
+        Java_com_orbitdesk_app_NativeRdp_*;
+    local:
+        *;
+};
