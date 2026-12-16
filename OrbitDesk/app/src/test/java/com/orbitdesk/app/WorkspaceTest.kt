@@ -7,6 +7,33 @@ import org.junit.Test
 class WorkspaceTest {
     private val dual = DisplayPlan(1920, 1080, 2)
 
+    @Test fun tripleRequiresThreeDistinctEqualRectanglesAndOnePrimary() {
+        val a = intArrayOf(0, 0, 1920, 1080, 1)
+        val b = intArrayOf(1920, 0, 1920, 1080, 0)
+        val c = intArrayOf(3840, 0, 1920, 1080, 0)
+        val plan = DisplayPlan(screens = 3)
+        for (order in listOf(a+b+c, c+a+b, b+c+a)) assertEquals(plan, DisplayPlan.fromServer(order))
+        for (bad in listOf(a+b+b, a+c+c, a+b+c+c, a+b+c.clone().apply { this[4] = 1 },
+            a+b+c.clone().apply { this[2] = 1280 }, a+b+c.clone().apply { this[0]++ },
+            a+b+c.clone().apply { this[1]++ }, a+b+c.clone().apply { this[0] = -1920 })) {
+            assertNull(DisplayPlan.fromServer(bad))
+        }
+        assertEquals(1, DisplayPlan.fromServer(intArrayOf(0,0,5760,1080,1))!!.screens)
+        assertFalse(DisplayPlan(2560,1440,3).valid)
+        assertFalse(DisplayPlan(3000,720,3).valid)
+        val saved = Workspace(plan, center = Pixel(4620, 420), main = WindowSize(2400, 560))
+        assertEquals(saved, Workspace.decode(saved.encode()))
+        assertNull(Workspace.decode(saved.copy(separate = true).encode()))
+    }
+
+    @Test fun tripleSpansBothSeamsAndMapsTheLastPixel() {
+        val viewport = Viewport(5760,1080,2400f,496f)
+        for (x in listOf(0,1919,1920,3839,3840,5759)) {
+            val p = viewport.position(viewport.left + (x + .5f) * viewport.scale,248f,true)
+            assertEquals(x,p!!.left)
+        }
+    }
+
     @Test fun onlyAcceptAnExplicitVerifiedMonitorPair() {
         val a = intArrayOf(0, 0, 1920, 1080, 1)
         val b = intArrayOf(1920, 0, 1920, 1080, 0)
@@ -37,7 +64,9 @@ class WorkspaceTest {
         assertTrue(DisplayPlan(3840, 2160).valid)
         assertFalse(DisplayPlan(3840, 2160, 2).valid)
         assertFalse(DisplayPlan(1279, 720).valid)
-        assertFalse(DisplayPlan(1920, 1080, 3).valid)
+        assertTrue(DisplayPlan(1920, 1080, 3).valid)
+        assertFalse(DisplayPlan(1920, 1080, 4).valid)
+        assertFalse(DisplayPlan(2560, 1440, 3).valid)
     }
 
     @Test fun aSingleDragRemainsDownAcrossTheSeamInEitherDirection() {

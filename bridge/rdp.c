@@ -30,8 +30,9 @@
 #define BRIDGE_INPUT_QUEUE_CAPACITY 4096U
 #define BRIDGE_FRAME_INTERVAL_NS 33333333ULL
 #define BRIDGE_MAX_BITMAP_PIXELS 8294400ULL
-#define BRIDGE_MAX_MONITORS 2U
+#define BRIDGE_MAX_MONITORS 3U
 #define BRIDGE_MAX_DISPLAY_DIMENSION 8192U
+#define BRIDGE_DEVICE_SCALE_FACTOR 100U
 
 #define BRIDGE_ERR_BUSY (-1001)
 #define BRIDGE_ERR_BAD_ARGUMENT (-1002)
@@ -83,6 +84,7 @@ struct bridge_session
 	jobject bitmap;
 	UINT32 bitmap_width;
 	UINT32 bitmap_height;
+	UINT32 desktop_scale;
 
 #if defined(CHANNEL_DISP_CLIENT)
 	DispClientContext* disp;
@@ -146,7 +148,36 @@ static BOOL bridge_dimensions_valid(UINT32 width, UINT32 height)
 
 static UINT32 bridge_normalize_screens(jint screens)
 {
-	return screens == 2 ? 2U : 1U;
+	return screens >= 1 && screens <= (jint)BRIDGE_MAX_MONITORS ? (UINT32)screens : 1U;
+}
+
+static BOOL bridge_desktop_scale_valid(UINT32 scale)
+{
+	switch (scale)
+	{
+		case 0:
+		case 100:
+		case 125:
+		case 150:
+		case 175:
+		case 200:
+		case 225:
+		case 250:
+		case 275:
+		case 300:
+		case 350:
+		case 400:
+		case 450:
+		case 500:
+			return TRUE;
+		default:
+			return FALSE;
+	}
+}
+
+static UINT32 bridge_physical_dimension(UINT32 pixels)
+{
+	return (UINT32)(((UINT64)pixels * 254U) / 960U);
 }
 
 static BOOL bridge_display_dimensions_valid(UINT32 width, UINT32 height, UINT32 screens,
@@ -167,34 +198,27 @@ static BOOL bridge_display_dimensions_valid(UINT32 width, UINT32 height, UINT32 
 }
 
 static BOOL bridge_set_monitor_layout(rdpSettings* settings, UINT32 width, UINT32 height,
-	                                  UINT32 screens)
+	                                  UINT32 screens, UINT32 desktop_scale)
 {
 	rdpMonitor monitors[BRIDGE_MAX_MONITORS] = { 0 };
 	UINT32 total_width;
 
-	if (!settings || !bridge_display_dimensions_valid(width, height, screens, &total_width))
+	if (!settings || !bridge_desktop_scale_valid(desktop_scale) ||
+	    !bridge_display_dimensions_valid(width, height, screens, &total_width))
 		return FALSE;
 
-	monitors[0].x = 0;
-	monitors[0].y = 0;
-	monitors[0].width = (INT32)width;
-	monitors[0].height = (INT32)height;
-	monitors[0].is_primary = TRUE;
-	if (screens == 2)
-	{
-		monitors[1].x = (INT32)width;
-		monitors[1].y = 0;
-		monitors[1].width = (INT32)width;
-		monitors[1].height = (INT32)height;
-		monitors[1].is_primary = FALSE;
-	}
 	for (UINT32 i = 0; i < screens; i++)
 	{
+		monitors[i].x = (INT32)(i * width);
+		monitors[i].y = 0;
+		monitors[i].width = (INT32)width;
+		monitors[i].height = (INT32)height;
+		monitors[i].is_primary = (i == 0);
 		monitors[i].orig_screen = i;
-		monitors[i].attributes.physicalWidth = width * 254U / 960U;
-		monitors[i].attributes.physicalHeight = height * 254U / 960U;
-		monitors[i].attributes.desktopScaleFactor = 100;
-		monitors[i].attributes.deviceScaleFactor = 100;
+		monitors[i].attributes.physicalWidth = bridge_physical_dimension(width);
+		monitors[i].attributes.physicalHeight = bridge_physical_dimension(height);
+		monitors[i].attributes.desktopScaleFactor = desktop_scale;
+		monitors[i].attributes.deviceScaleFactor = BRIDGE_DEVICE_SCALE_FACTOR;
 	}
 
 	return freerdp_settings_set_bool(settings, FreeRDP_UseMultimon, screens > 1) &&
@@ -367,6 +391,7 @@ static BOOL bridge_process_resize(bridge_session* session)
 	UINT32 width;
 	UINT32 height;
 	UINT32 screens;
+	UINT32 desktop_scale;
 	UINT32 total_width;
 
 	if (!session)
@@ -383,6 +408,7 @@ static BOOL bridge_process_resize(bridge_session* session)
 	width = session->resize_width;
 	height = session->resize_height;
 	screens = session->resize_screens;
+	desktop_scale = session->desktop_scale;
 	pthread_mutex_unlock(&g_session_mutex);
 
 	if (!disp || !disp->SendMonitorLayout ||
@@ -397,11 +423,11 @@ static BOOL bridge_process_resize(bridge_session* session)
 		layout->Top = 0;
 		layout->Width = width;
 		layout->Height = height;
-		layout->PhysicalWidth = width * 254U / 960U;
-		layout->PhysicalHeight = height * 254U / 960U;
+		layout->PhysicalWidth = bridge_physical_dimension(width);
+		layout->PhysicalHeight = bridge_physical_dimension(height);
 		layout->Orientation = 0;
-		layout->DesktopScaleFactor = 100;
-		layout->DeviceScaleFactor = 100;
+		layout->DesktopScaleFactor = desktop_scale;
+		layout->DeviceScaleFactor = BRIDGE_DEVICE_SCALE_FACTOR;
 	}
 
 	if (disp->SendMonitorLayout(disp, screens, layouts) != CHANNEL_RC_OK)
@@ -1340,7 +1366,7 @@ static void bridge_finish(bridge_session* session, JNIEnv* env)
 
 JNIEXPORT jint JNICALL Java_com_orbitdesk_app_NativeRdp_run(
 	JNIEnv* env, jobject thiz, jstring host, jint port, jstring username, jstring domain,
-	jbyteArray password, jint width, jint height, jint screens)
+	jbyteArray password, jint width, jint height, jint screens, jint desktopScale)
 {
 	bridge_session* session = NULL;
 	RDP_CLIENT_ENTRY_POINTS entry_points = { 0 };
@@ -1354,11 +1380,13 @@ JNIEXPORT jint JNICALL Java_com_orbitdesk_app_NativeRdp_run(
 	INT32 result = 0;
 	BOOL settings_ok;
 	UINT32 normalized_screens;
+	UINT32 normalized_desktop_scale;
 	UINT32 total_width;
 
 	normalized_screens = bridge_normalize_screens(screens);
+	normalized_desktop_scale = (UINT32)desktopScale;
 	if (!env || !thiz || !host || !username || !domain || !password || port <= 0 || port > 65535 ||
-	    width <= 0 || height <= 0 ||
+	    width <= 0 || height <= 0 || !bridge_desktop_scale_valid(normalized_desktop_scale) ||
 	    !bridge_display_dimensions_valid((UINT32)width, (UINT32)height, normalized_screens,
 	                                     &total_width))
 		return BRIDGE_ERR_BAD_ARGUMENT;
@@ -1366,6 +1394,7 @@ JNIEXPORT jint JNICALL Java_com_orbitdesk_app_NativeRdp_run(
 	session = (bridge_session*)calloc(1, sizeof(bridge_session));
 	if (!session)
 		return BRIDGE_ERR_ALLOC;
+	session->desktop_scale = normalized_desktop_scale;
 
 	session->env = env;
 	session->wake_event = CreateEvent(NULL, FALSE, FALSE, NULL);
@@ -1452,8 +1481,18 @@ JNIEXPORT jint JNICALL Java_com_orbitdesk_app_NativeRdp_run(
 	              freerdp_settings_set_string(settings, FreeRDP_Password, password_chars) &&
 	              freerdp_settings_set_uint32(settings, FreeRDP_DesktopWidth, total_width) &&
 	              freerdp_settings_set_uint32(settings, FreeRDP_DesktopHeight, (UINT32)height) &&
+	              freerdp_settings_set_uint32(settings, FreeRDP_DesktopPhysicalWidth,
+	                                          bridge_physical_dimension(total_width)) &&
+	              freerdp_settings_set_uint32(settings, FreeRDP_DesktopPhysicalHeight,
+                                          bridge_physical_dimension((UINT32)height)) &&
+	              freerdp_settings_set_uint32(settings, FreeRDP_DesktopScaleFactor,
+                                          normalized_desktop_scale) &&
+	              freerdp_settings_set_uint32(settings, FreeRDP_DeviceScaleFactor,
+                                          BRIDGE_DEVICE_SCALE_FACTOR) &&
 	              bridge_set_monitor_layout(settings, (UINT32)width, (UINT32)height,
-	                                         normalized_screens) &&
+	                                         normalized_screens, normalized_desktop_scale) &&
+	              freerdp_settings_set_bool(settings, FreeRDP_HasMonitorAttributes,
+                                        normalized_desktop_scale != 0) &&
 	              freerdp_settings_set_bool(settings, FreeRDP_SupportMonitorLayoutPdu, TRUE) &&
 	              freerdp_settings_set_uint32(settings, FreeRDP_ColorDepth, 32) &&
 	              freerdp_settings_set_bool(settings, FreeRDP_ExtSecurity, TRUE) &&

@@ -34,23 +34,22 @@ import com.pico.spatial.ui.design.Button
 import com.pico.spatial.ui.design.ButtonDefaults
 import com.pico.spatial.ui.design.Icon
 import com.pico.spatial.ui.design.PicoTheme
-import com.pico.spatial.ui.design.Text as SpatialText
 import com.pico.spatial.ui.design.TextFieldDefaults
 
-internal val Brand = Color(0xFF0969DF)
-internal val Paper = Color(0xFFF4F6FA)
-internal val TitleInk = Color(0xFF151D2A)
-internal val NoteInk = Color(0xFF536072)
-internal val Rule = Color(0x230D1F39)
-internal val Risk = Color(0xFFB42032)
-internal val Night = Color(0xFF11151C)
-internal val Panel = Color(0xFC242931)
-internal val Ink = Color(0xFFF8FAFF)
-internal val SecondaryInk = Color(0xFFC2C9D5)
-internal val SurfaceFill = Color(0x1FFFFFFF)
-internal val OrbitBlue = Color(0xFF94CCFF)
-internal val Active = Color(0xFF67DFB4)
-internal val Warm = Color(0xFFFFB1AB)
+internal val Brand = Color(0xFF0969DF) // design-style: fixed-figma-color v0.6.1-preview OrbitStyle.kt:40
+internal val Paper = Color(0xFFF4F6FA) // design-style: fixed-figma-color v0.6.1-preview OrbitStyle.kt:41
+internal val TitleInk = Color(0xFF151D2A) // design-style: fixed-figma-color v0.6.1-preview OrbitStyle.kt:42
+internal val NoteInk = Color(0xFF536072) // design-style: fixed-figma-color v0.6.1-preview OrbitStyle.kt:43
+internal val Rule = Color(0x230D1F39) // design-style: fixed-figma-color v0.6.1-preview OrbitStyle.kt:44
+internal val Risk = Color(0xFFB42032) // design-style: fixed-figma-color v0.6.1-preview OrbitStyle.kt:45
+internal val Night = Color(0xFF11151C) // design-style: fixed-figma-color v0.6.1-preview OrbitStyle.kt:46
+internal val Panel = Color(0xFC242931) // design-style: fixed-figma-color v0.6.1-preview OrbitStyle.kt:47
+internal val Ink = Color(0xFFF8FAFF) // design-style: fixed-figma-color v0.6.1-preview OrbitStyle.kt:48
+internal val SecondaryInk = Color(0xFFC2C9D5) // design-style: fixed-figma-color v0.6.1-preview OrbitStyle.kt:49
+internal val SurfaceFill = Color(0x1FFFFFFF) // design-style: fixed-figma-color v0.6.1-preview OrbitStyle.kt:50
+internal val OrbitBlue = Color(0xFF94CCFF) // design-style: fixed-figma-color v0.6.1-preview OrbitStyle.kt:51
+internal val Active = Color(0xFF67DFB4) // design-style: fixed-figma-color v0.6.1-preview OrbitStyle.kt:52
+internal val Warm = Color(0xFFFFB1AB) // design-style: fixed-figma-color v0.6.1-preview OrbitStyle.kt:53
 internal val LocalSession = staticCompositionLocalOf { false }
 
 @Composable
@@ -59,7 +58,7 @@ internal fun Text(
     color: Color = if (LocalSession.current) Ink else TitleInk, maxLines: Int = Int.MAX_VALUE,
     overflow: TextOverflow = TextOverflow.Clip
 ) {
-    SpatialText(text, modifier = modifier, color = color, style = style, maxLines = maxLines, overflow = overflow)
+    com.pico.spatial.ui.design.Text(text, modifier = modifier, color = color, style = style, maxLines = maxLines, overflow = overflow)
 }
 
 @Composable
@@ -81,8 +80,8 @@ internal fun Badge(icon: Int, tint: Color = Brand, size: Dp = 60.dp) {
 @Composable
 internal fun orbitFieldColors(dark: Boolean = LocalSession.current) = TextFieldDefaults.textFieldColors(
     textColor = if (dark) Ink else TitleInk,
-    backgroundColor = if (dark) Color(0xFF333A44) else Color(0xEEFFFFFF),
-    focusedColor = if (dark) Color(0xFF3A4350) else Color.White,
+    backgroundColor = if (dark) Color(0xFF333A44) else Color(0xEEFFFFFF), // design-style: fixed-figma-color v0.6.1-preview OrbitStyle.kt:84
+    focusedColor = if (dark) Color(0xFF3A4350) else Color.White, // design-style: fixed-figma-color v0.6.1-preview OrbitStyle.kt:85
     placeholderColor = if (dark) SecondaryInk else NoteInk,
     errorColor = if (dark) Warm else Risk
 )
@@ -107,7 +106,7 @@ internal fun Action(
         destructive -> foreground.copy(alpha = .1f)
         primary -> Brand
         dark -> SurfaceFill
-        else -> Color(0xFFE7ECF6)
+        else -> Color(0xFFE7ECF6) // design-style: fixed-figma-color v0.6.1-preview OrbitStyle.kt:110
     }
     val events = remember { MutableInteractionSource() }
     val hovering by events.collectIsHoveredAsState()
@@ -115,7 +114,7 @@ internal fun Action(
     val pressed by events.collectIsPressedAsState()
     val shape = RoundedCornerShape(if (primary || quiet) 32.dp else if (compact) 15.dp else 18.dp)
     val bg by animateColorAsState(when {
-        !enabled -> if (dark) Color(0x12FFFFFF) else Color(0x10000000)
+        !enabled -> if (dark) Color(0x12FFFFFF) else Color(0x10000000) // design-style: fixed-figma-color v0.6.1-preview OrbitStyle.kt:118
         pressed -> lerp(background, if (primary) Color.Black else foreground, .16f)
         hovering || focused -> lerp(background, if (primary) Color.White else foreground, .09f)
         else -> background
@@ -139,8 +138,8 @@ internal fun Action(
 internal fun Modifier.orbitPanel(radius: Dp = 28.dp): Modifier {
     val shape = RoundedCornerShape(radius)
     return shadow(18.dp, shape, clip = false)
-        .background(Brush.linearGradient(listOf(Color(0xFC303741), Panel, Color(0xFC1B2029))), shape)
-        .border(1.dp, Brush.verticalGradient(listOf(Color(0x52FFFFFF), Color(0x18FFFFFF))), shape)
+        .background(Brush.linearGradient(listOf(Color(0xFC303741), Panel, Color(0xFC1B2029))), shape) // design-style: fixed-figma-color v0.6.1-preview OrbitStyle.kt:142
+        .border(1.dp, Brush.verticalGradient(listOf(Color(0x52FFFFFF), Color(0x18FFFFFF))), shape) // design-style: fixed-figma-color v0.6.1-preview OrbitStyle.kt:143
 }
 
 // Only animate the arriving layer. Closing immediately removes its hit targets.

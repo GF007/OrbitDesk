@@ -4,8 +4,13 @@ data class Computer(
     val host: String = "",
     val port: String = "3389",
     val user: String = "",
-    val display: DisplayPlan = DisplayPlan()
+    val display: DisplayPlan = DisplayPlan(),
+    val desktopScale: Int = 0
 ) {
+    companion object {
+        // Zero requests no client DPI override. Windows selects its own session scale.
+        val scales = listOf(0, 100, 125, 150, 175, 200)
+    }
     val width get() = display.width
     val height get() = display.height
     val address get() = if (':' in host) "[$host]:$port" else "$host:$port"
@@ -30,6 +35,7 @@ data class Computer(
         port.toIntOrNull() !in 1..65535 -> "端口应在 1 到 65535 之间"
         login.isBlank() -> "请填写 Windows 用户名"
         !display.valid -> "请检查每屏尺寸，桌面总像素不能超过 4K"
+        desktopScale !in scales -> "请选择有效的 Windows 缩放比例"
         user.length > 256 || user.count { it == '\\' } > 1 ||
             user.startsWith('\\') || user.any { it.isISOControl() } -> "请检查用户名或域名"
         else -> null

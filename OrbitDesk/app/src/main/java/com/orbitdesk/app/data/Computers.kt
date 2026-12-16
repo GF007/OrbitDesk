@@ -19,7 +19,8 @@ class Computers(context: Context) {
             val plan = DisplayPlan(item.optInt("width", legacy.width), item.optInt("height", legacy.height),
                 item.optInt("screens", 1))
             Computer(item.getString("host"), item.getString("port"), item.getString("user"),
-                if (plan.valid) plan else legacy)
+                if (plan.valid) plan else legacy,
+                item.optInt("desktopScale", 0).takeIf { it in Computer.scales } ?: 0)
         }.filter { it.problem() == null }
     }.getOrDefault(emptyList())
 
@@ -28,7 +29,7 @@ class Computers(context: Context) {
         profiles.forEach { profile ->
             records.put(JSONObject().put("host", profile.host).put("port", profile.port)
                 .put("user", profile.user).put("width", profile.width).put("height", profile.height)
-                .put("screens", profile.display.screens))
+                .put("screens", profile.display.screens).put("desktopScale", profile.desktopScale))
         }
         storage.edit { putString("profiles", records.toString()) }
     }

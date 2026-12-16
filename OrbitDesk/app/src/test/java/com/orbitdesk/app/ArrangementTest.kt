@@ -8,6 +8,20 @@ class ArrangementTest {
     private val single = DisplayPlan()
     private val dual = single.copy(screens = 2)
 
+    @Test fun triplePreservesSizeWheneverPossibleAndConfirmsDownscalingOrRemoval() {
+        val tri = Arrangement.TRIPLE.target(dual)
+        assertEquals(DisplayPlan(1920,1080,3), tri.display)
+        assertFalse(tri.separate)
+        assertFalse(requiresLayoutConfirmation(dual, tri, LayoutEffect.LIVE_RESIZE))
+        val qhd = DisplayPlan(2560,1440,2)
+        val fallback = Arrangement.TRIPLE.target(qhd)
+        assertEquals(tri, fallback)
+        assertTrue(requiresLayoutConfirmation(qhd, fallback, LayoutEffect.LIVE_RESIZE))
+        assertTrue(requiresLayoutConfirmation(tri.display, Workspace(dual), LayoutEffect.LIVE_RESIZE))
+        assertEquals(LayoutEffect.NEXT_CONNECTION, layoutEffect(dual, false, tri, false))
+        assertEquals(LayoutEffect.UNAVAILABLE, layoutEffect(dual, false, tri.copy(separate = true), true))
+    }
+
     @Test fun alreadySelectedControlDoesNotIssueASecondRequest() {
         for (item in Arrangement.entries) {
             val view = item.target(single)

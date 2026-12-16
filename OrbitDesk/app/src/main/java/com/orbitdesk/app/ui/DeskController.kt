@@ -10,6 +10,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
 import com.orbitdesk.app.NativeRdp
 import com.orbitdesk.app.data.Computers
+import com.orbitdesk.app.data.LocalDeskPreferences
 import com.orbitdesk.app.data.PasswordVault
 import com.orbitdesk.app.domain.Computer
 import com.orbitdesk.app.domain.DisplayPlan
@@ -19,6 +20,8 @@ import com.orbitdesk.app.domain.WindowSize
 import com.orbitdesk.app.domain.PinState
 import com.orbitdesk.app.domain.Pixel
 import com.orbitdesk.app.domain.RemoteInput
+import com.orbitdesk.app.domain.QuickShortcut
+import com.orbitdesk.app.domain.OfficeGeometry
 import com.orbitdesk.app.domain.comparePin
 import com.orbitdesk.app.platform.DemoDesktop
 import com.orbitdesk.app.platform.DisplayBuffer
@@ -44,6 +47,36 @@ class Certificate(
 
 class DeskController(context: Context) {
     private val storage = Computers(context.applicationContext)
+    private val controls = DeskViewModel(LocalDeskPreferences(context.applicationContext))
+    val reverseWheel get() = controls.state.preferences.reverseWheel
+    val showPointer get() = controls.state.preferences.showPointer
+    val mouseOnly get() = controls.state.mouseOnly
+    internal val quickShortcuts get() = controls.state.preferences.shortcuts
+    internal fun saveShortcuts(items: List<QuickShortcut>) = controls.dispatch(DeskEvent.Shortcuts(items))
+    var geometry by mutableStateOf(OfficeGeometry())
+    var stageRequested by mutableStateOf(false)
+    var stageActive by mutableStateOf(false)
+    var followHead by mutableStateOf(false)
+    var recenterId by mutableIntStateOf(0)
+    var activePanel by mutableIntStateOf(0)
+    var suppressStage by mutableStateOf(false)
+    fun enterSpace(follow: Boolean = false) {
+        if (page != Page.DESKTOP || hidden || changing) return
+        owner.clear()
+        split(false)
+        readingCenter = null
+        followHead = follow
+        suppressStage = false
+        activePanel = if (display.screens == 3) 1 else 0
+        stageRequested = true
+    }
+
+    fun leaveSpace() {
+        owner.clear()
+        followHead = false
+        suppressStage = true
+        stageRequested = false
+    }
     private val passwords = PasswordVault(context.applicationContext)
     private var pendingPassword: String? = null // Encrypted, committed only after the first desktop frame.
     private val main = Handler(Looper.getMainLooper())
@@ -82,6 +115,22 @@ class DeskController(context: Context) {
     var surface: DisplayBuffer? = null
         private set
     val owner = InputOwner { input?.releaseAll() }
+
+    fun changeWheel(reverse: Boolean) {
+        controls.dispatch(DeskEvent.Wheel(reverse))
+        input?.reverseWheel = reverse
+    }
+
+    fun changePointer(visible: Boolean) {
+        controls.dispatch(DeskEvent.Pointer(visible))
+    }
+
+    fun toggleMouseOnly() {
+        if (page != Page.DESKTOP || hidden || changing) return
+        owner.clear()
+        controls.dispatch(DeskEvent.Focus(!mouseOnly))
+        message(if (mouseOnly) "键鼠专注 · 点击桌面开始输入" else "已恢复手势与键鼠")
+    }
     var display by mutableStateOf(DisplayPlan())
         private set
     var separate by mutableStateOf(false)
@@ -120,7 +169,7 @@ class DeskController(context: Context) {
         if (active) visible.add(window) else {
             owner.drop(window)
             visible.remove(window)
-            if (visible.isEmpty() && page == Page.DESKTOP) hideDesktop()
+            if (visible.isEmpty() && page == Page.DESKTOP && !(stageRequested && !stageActive)) hideDesktop()
         }
     }
 
@@ -141,6 +190,19 @@ class DeskController(context: Context) {
     }
 
     private fun applyView(layout: Workspace) {
+        geometry = layout.geometry
+        if (layout.separate && stageRequested) leaveSpace()
+        if (layout == saved && !layout.separate) {
+            if (layout.spatial) {
+                if (!stageActive) {
+                    stageRequested = true
+                    suppressStage = false
+                }
+            } else {
+                suppressStage = true
+                if (stageRequested) leaveSpace()
+            }
+        }
         if (layout.separate && separate && sideAttached) reattach = true
         split(layout.separate)
         sizing = layout
@@ -150,7 +212,8 @@ class DeskController(context: Context) {
 
     fun saveLayout() {
         if (changing || page != Page.DESKTOP || !display.valid) return
-        val layout = Workspace(display, separate, readingCenter, mainSize, if (separate) sideSize else null)
+        val layout = Workspace(display, separate, readingCenter, mainSize, if (separate) sideSize else null,
+            geometry, spatial = stageActive && !separate)
         saved = layout
         if (isDemo || rememberProfile) {
             storage.rememberLayout(if (isDemo) null else profile, layout)
@@ -218,17 +281,18 @@ class DeskController(context: Context) {
             readingCenter = null
             remoteSize = width to height
             display = actual
-            if (actual.screens == 1) split(false)
+            activePanel = if (actual.screens == 3) 1 else 0
+            if (actual.screens != 2) split(false)
         }
         if (pending != null && actual == pending.display) {
             stopResize()
             rememberDisplay(actual)
             applyView(pending)
-            message(if (actual.screens == 2) "双屏已就绪" else "已切换到单屏")
+            message(actual.screenLabel + "已就绪")
         } else if (first) {
             firstLayout = false
-            if (initial.screens == 2 && confirmed?.screens != 2) {
-                message("主机未确认双屏，显示完整画面")
+            if (initial.screens > 1 && confirmed?.screens != initial.screens) {
+                message("主机未确认${initial.screenLabel}，显示完整画面")
             } else {
                 if (actual.valid && initial != actual) rememberDisplay(actual)
                 saved?.takeIf { it.display == actual }?.let(::applyView)
@@ -333,6 +397,12 @@ class DeskController(context: Context) {
 
     private fun prepare(local: Boolean = false): DisplayBuffer {
         val token = ++generation
+        controls.dispatch(DeskEvent.Focus(false))
+        stageRequested = false
+        stageActive = false
+        followHead = false
+        suppressStage = false
+        geometry = OfficeGeometry()
         stopResize()
         messageTimer?.let { main.removeCallbacks(it) }
         feedback = ""
@@ -376,7 +446,7 @@ class DeskController(context: Context) {
         val buffer = prepare(local = true)
         val desktop = DemoDesktop(initial.width, initial.height, buffer::publish)
         demo = desktop
-        input = RemoteInput(desktop)
+        input = RemoteInput(desktop).also { it.reverseWheel = reverseWheel }
         desktop.setScreens(initial.screens)
         desktop.start()
     }
@@ -431,7 +501,7 @@ class DeskController(context: Context) {
             main.post { if (token == generation && !cancelling) dynamic = ready }
         })
         native = client
-        input = RemoteInput(client)
+        input = RemoteInput(client).also { it.reverseWheel = reverseWheel }
         startTimer()
         val supplied = password.toByteArray(Charsets.UTF_8)
         thread(name = "Orbit-RDP") {
@@ -450,7 +520,8 @@ class DeskController(context: Context) {
                         cancelling -> 0
                         persist && sealed == null -> -903
                         else -> client.run(current.host, current.port.toInt(), current.login,
-                            current.domain, secret, current.width, current.height, current.display.screens)
+                            current.domain, secret, current.width, current.height, current.display.screens,
+                            current.desktopScale)
                     }
                 }
             } catch (_: UnsatisfiedLinkError) {

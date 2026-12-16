@@ -28,6 +28,9 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.orbitdesk.app.R
 import com.orbitdesk.app.EXTENSION
+import com.orbitdesk.app.OFFICE_STAGE
+import com.pico.spatial.ui.platform.containers.StageStyle
+import com.pico.spatial.ui.platform.containers.OpenStageResult
 import com.pico.spatial.ui.platform.LocalSpatialContainerStateManager
 import com.pico.spatial.ui.platform.containers.LocalSpatialNavigator
 import kotlinx.coroutines.delay
@@ -47,6 +50,26 @@ fun DeskScreen(desk: DeskController, secondary: Boolean = false) {
     val session = desk.page == Page.DESKTOP
     val showSide = session && desk.separate && !desk.reattach
     if (!secondary) {
+        LaunchedEffect(session, desk.display.screens, desk.changing) {
+            if (session && desk.display.screens == 3 && !desk.changing && !desk.stageRequested &&
+                !desk.stageActive && !desk.suppressStage) desk.enterSpace()
+        }
+        LaunchedEffect(desk.stageRequested, session) {
+            if (session && desk.stageRequested && !desk.stageActive) {
+                try {
+                    val result = navigator.openStage(OFFICE_STAGE, StageStyle.Mixed)
+                    if (result !is OpenStageResult.Allowed) {
+                        desk.leaveSpace()
+                        desk.message("未能打开空间工作台，继续平面显示")
+                    }
+                } catch (cancel: kotlinx.coroutines.CancellationException) {
+                    throw cancel
+                } catch (_: Exception) {
+                    desk.leaveSpace()
+                    desk.message("空间模式不可用，已保留平面桌面")
+                }
+            }
+        }
         LaunchedEffect(showSide) {
             if (showSide && !desk.sideAttached) {
                 navigator.openWindowContainer(EXTENSION, tag = "right")
@@ -72,7 +95,7 @@ fun DeskScreen(desk: DeskController, secondary: Boolean = false) {
             desk.visibility(window, false)
             if (secondary) {
                 desk.sideClosed()
-            } else if (desk.page != Page.LOGIN && desk.page != Page.ERROR) {
+            } else if (!desk.stageRequested && !desk.stageActive && desk.page != Page.LOGIN && desk.page != Page.ERROR) {
                 desk.disconnect()
             }
         }
@@ -82,7 +105,9 @@ fun DeskScreen(desk: DeskController, secondary: Boolean = false) {
         Box(Modifier.fillMaxSize().background(if (session) Night else Paper), contentAlignment = Alignment.Center) {
             when (desk.page) {
                 Page.LOGIN -> Login(desk)
-                Page.DESKTOP -> if (desk.hidden) Privacy(desk) else Desktop(desk, focused, secondary)
+                Page.DESKTOP -> if (desk.hidden) Privacy(desk) else if (desk.stageActive) {
+                    Action("返回平面桌面") { desk.leaveSpace() }
+                } else Desktop(desk, focused, secondary)
                 else -> ConnectionShell { Status(desk) }
             }
         }
@@ -100,7 +125,7 @@ internal fun ConnectionShell(
         Image(painterResource(R.drawable.first_light), null, Modifier.fillMaxSize(),
             contentScale = ContentScale.Crop)
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
-            listOf(Color(0x4D06182E), Color.Transparent, Color(0x36081524)))))
+            listOf(Color(0x4D06182E), Color.Transparent, Color(0x36081524))))) // design-style: fixed-figma-color v0.6.1-preview DeskScreen.kt:103
         Row(Modifier.fillMaxSize().padding(24.dp)) {
             Column(Modifier.weight(1f).fillMaxHeight().padding(start = 16.dp, end = 24.dp, top = 12.dp, bottom = 12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -111,13 +136,13 @@ internal fun ConnectionShell(
                     if (history != null) {
                         val tile = RoundedCornerShape(27.dp)
                         Column(Modifier.widthIn(max = 394.dp).fillMaxWidth()
-                            .background(Color(0xD0192536), tile).border(1.dp, Color(0x42FFFFFF), tile)
+                            .background(Color(0xD0192536), tile).border(1.dp, Color(0x42FFFFFF), tile) // design-style: fixed-figma-color v0.6.1-preview DeskScreen.kt:114
                             .padding(16.dp)) { history() }
                     }
                 }
                 if (preview != null) {
                     val pill = RoundedCornerShape(30.dp)
-                    val glass = Modifier.background(Color(0x87101F30), pill).border(1.dp, Color(0x5AFFFFFF), pill)
+                    val glass = Modifier.background(Color(0x87101F30), pill).border(1.dp, Color(0x5AFFFFFF), pill) // design-style: fixed-figma-color v0.6.1-preview DeskScreen.kt:120
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         if (localDesktop != null) {
@@ -132,8 +157,8 @@ internal fun ConnectionShell(
             val sheet = RoundedCornerShape(34.dp)
             Box(Modifier.width(510.dp).fillMaxHeight()
                 .shadow(20.dp, sheet).clip(sheet)
-                .background(Brush.linearGradient(listOf(Color(0xFBFFFFFF), Color(0xF5F2F5F9), Color(0xF2EAF1F9))))
-                .border(1.dp, Color(0xD9FFFFFF), sheet).padding(horizontal = 34.dp, vertical = 18.dp),
+                .background(Brush.linearGradient(listOf(Color(0xFBFFFFFF), Color(0xF5F2F5F9), Color(0xF2EAF1F9)))) // design-style: fixed-figma-color v0.6.1-preview DeskScreen.kt:135
+                .border(1.dp, Color(0xD9FFFFFF), sheet).padding(horizontal = 34.dp, vertical = 18.dp), // design-style: fixed-figma-color v0.6.1-preview DeskScreen.kt:136
                 contentAlignment = Alignment.Center) {
                 key(screen) {
                     Column(Modifier.fillMaxWidth().appear(screen).verticalScroll(rememberScrollState())
@@ -175,7 +200,7 @@ internal fun History(desk: DeskController, select: (Computer?) -> Unit) {
                     .border(1.dp, Color.White.copy(alpha = if (active) .54f else .11f), shape),
                     shape = shape, contentPadding = PaddingValues(horizontal = 16.dp),
                     colors = ButtonDefaults.buttonColors(containerColor =
-                        if (active) Color(0xFFF3F7FD) else SurfaceFill)) {
+                        if (active) Color(0xFFF3F7FD) else SurfaceFill)) { // design-style: fixed-figma-color v0.6.1-preview DeskScreen.kt:178
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         Glyph(R.drawable.ic_computer, if (active) Brand else OrbitBlue, 28.dp)
@@ -258,10 +283,10 @@ internal fun groupFingerprint(value: String): String {
 }
 
 @Composable
-private fun Privacy(desk: DeskController) {
+internal fun Privacy(desk: DeskController) {
     Box(Modifier.fillMaxSize().background(Night), contentAlignment = Alignment.Center) {
         Image(painterResource(R.drawable.first_light), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-        Box(Modifier.fillMaxSize().background(Color(0x66121C2E)))
+        Box(Modifier.fillMaxSize().background(Color(0x66121C2E))) // design-style: fixed-figma-color v0.6.1-preview DeskScreen.kt:264
         Column(Modifier.width(420.dp).appear(Unit).orbitPanel(32.dp).padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Badge(R.drawable.ic_eye_pupil_ring_slash, OrbitBlue, 82.dp)

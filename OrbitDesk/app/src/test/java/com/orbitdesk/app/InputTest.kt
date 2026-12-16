@@ -29,6 +29,23 @@ class InputTest {
         }
     }
 
+    @Test fun wheelPreferenceChangesOnlyVerticalAndDropsPartialOldTicks() {
+        val target = Target()
+        val input = RemoteInput(target)
+        val point = Pixel(16, 48)
+        input.scroll(.5f, .75f, point)
+        input.reverseWheel = true
+        input.scroll(.5f, .5f, point)
+        assertEquals(listOf(RemoteInput.MOVE, 0x478), target.pointers.map { it.first() })
+        input.scroll(0f, .5f, point)
+        input.scroll(0f, -1f, point)
+        assertEquals(listOf(0x278, 0x388), target.pointers.takeLast(2).map { it.first() })
+        input.reverseWheel = false
+        input.scroll(0f, -1f, point)
+        assertEquals(0x278, target.pointers.last().first())
+        assertFalse(input.dragging)
+    }
+
     @Test
     fun fractionalScrollAccumulatesPerAxisAndUsesHorizontalFlag() {
         val target = Target()

@@ -11,6 +11,11 @@ class RemoteInput(private val target: InputTarget) {
     private val buttons = mutableSetOf<Int>()
     private var horizontalScroll = 0f
     private var verticalScroll = 0f
+    var reverseWheel = false
+        set(value) {
+            if (field != value) verticalScroll = 0f
+            field = value
+        }
     private var positioned = false
     var cursor = Pixel(0, 0)
         private set
@@ -91,7 +96,7 @@ class RemoteInput(private val target: InputTarget) {
             horizontalScroll = emitScroll(horizontalScroll + horizontal, HWHEEL, false, point)
         }
         if (hasVertical) {
-            verticalScroll = emitScroll(verticalScroll + vertical, WHEEL, true, point)
+            verticalScroll = emitScroll(verticalScroll + vertical, WHEEL, !reverseWheel, point)
         }
     }
 
@@ -99,7 +104,7 @@ class RemoteInput(private val target: InputTarget) {
     fun scroll(delta: Float, point: Pixel) {
         if (!delta.isFinite() || delta == 0f) return
         move(point)
-        target.pointer(WHEEL or wheelRotation(delta < 0f), point.left, point.top)
+        target.pointer(WHEEL or wheelRotation((delta < 0f) != reverseWheel), point.left, point.top)
     }
 
     fun releaseAll() {

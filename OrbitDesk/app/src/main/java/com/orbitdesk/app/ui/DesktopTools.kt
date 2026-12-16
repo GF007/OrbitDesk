@@ -1,5 +1,7 @@
 package com.orbitdesk.app.ui
 
+import android.content.ActivityNotFoundException
+import android.content.Intent
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -21,6 +23,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -37,9 +40,10 @@ import com.pico.spatial.ui.design.ButtonDefaults
 import com.pico.spatial.ui.design.IconButton
 import com.pico.spatial.ui.design.IconButtonDefaults
 import com.pico.spatial.ui.design.TextField
+import com.pico.spatial.ui.design.Switch
 
 internal enum class Tool {
-    DESKTOP, PRECISION, READ, DRAG, RIGHT, MORE, TEXT, KEYS, LAYOUT, LEAVE;
+    DESKTOP, PRECISION, READ, DRAG, RIGHT, MORE, TEXT, KEYS, POINTER, CUSTOM, LAYOUT, LEAVE;
 
     val picking get() = this == PRECISION || this == READ || this == DRAG
     val transient get() = picking || this == RIGHT
@@ -56,7 +60,7 @@ internal fun ToolButton(label: String, icon: Int, active: Boolean = false, click
 }
 
 @Composable
-internal fun DeskBar(desk: DeskController, view: Viewport, tool: Tool, selected: Boolean,
+internal fun DeskBar(desk: DeskController, view: Viewport, tool: Tool, selected: Boolean, focused: Boolean,
                      capturing: Boolean, secondary: Boolean, change: (Tool) -> Unit) {
     val choosing = tool != Tool.DESKTOP
     val hint = when {
@@ -69,18 +73,19 @@ internal fun DeskBar(desk: DeskController, view: Viewport, tool: Tool, selected:
         tool == Tool.LEAVE -> "等待确认"
         choosing -> if (desk.isDemo) "本机操作" else "已连接"
         desk.feedback.isNotEmpty() -> desk.feedback
+        desk.mouseOnly -> if (capturing) "键鼠专注" else "点按桌面以输入"
         !capturing -> "输入已暂停"
         desk.isDemo -> "本地模拟"
         else -> "输入到 Windows"
     }
     val signal = when {
-        desk.changing -> Color(0xFFFFCC70)
+        desk.changing -> Color(0xFFFFCC70) // design-style: fixed-figma-color v0.6.1-preview DesktopTools.kt:77
         desk.isDemo || tool.transient || tool == Tool.TEXT -> OrbitBlue
         !capturing && !choosing -> SecondaryInk.copy(alpha = .65f)
         else -> Active
     }
     Row(Modifier.fillMaxWidth().height(64.dp).background(Brush.verticalGradient(
-        listOf(Color(0xFF242931), Color(0xFF1A1E25)))).padding(start = 21.dp, end = 12.dp),
+        listOf(Color(0xFF242931), Color(0xFF1A1E25)))).padding(start = 21.dp, end = 12.dp), // design-style: fixed-figma-color v0.6.1-preview DesktopTools.kt:83
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -89,29 +94,41 @@ internal fun DeskBar(desk: DeskController, view: Viewport, tool: Tool, selected:
             val role = when {
                 secondary -> "  ·  扩展屏"
                 desk.separate -> "  ·  主屏"
-                desk.display.screens == 2 -> "  ·  双屏"
+                desk.display.screens > 1 -> "  ·  " + desk.display.screenLabel
                 else -> ""
             }
             Text(title + role, Modifier.weight(1f, fill = false), style = labelStyle(18, true),
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Box(Modifier.width(1.dp).height(15.dp).background(Color(0x47FFFFFF)))
+            Box(Modifier.width(1.dp).height(15.dp).background(Color(0x47FFFFFF))) // design-style: fixed-figma-color v0.6.1-preview DesktopTools.kt:97
             Text(hint, style = labelStyle(15), color = if (tool.transient || desk.feedback.isNotEmpty()) OrbitBlue else SecondaryInk,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
+        if (!tool.transient && desk.readingCenter == null) {
+            ShortcutStrip(desk, Modifier.weight(1.7f), focused && tool == Tool.DESKTOP && !desk.changing,
+                tool == Tool.CUSTOM) { change(Tool.CUSTOM) }
+        }
         if (tool.transient) Action("取消", compact = true) { change(Tool.DESKTOP) }
+        if (desk.stageActive && desk.followHead) {
+            Action("固定在此", compact = true, primary = true) { desk.followHead = false }
+        }
         if (desk.readingCenter != null && tool == Tool.DESKTOP && view.scale > 0) {
             ReadingMap(view) { desk.readingCenter = it }
             Action("恢复整屏", compact = true) { desk.readingCenter = null }
         }
         Action("布局", compact = true, icon = R.drawable.ic_windows_overlapping,
             primary = tool == Tool.LAYOUT, enabled = !desk.changing) { change(Tool.LAYOUT) }
+        Action(if (desk.mouseOnly) "退出专注" else "键鼠专注", compact = true, primary = desk.mouseOnly,
+            enabled = !desk.changing, icon = R.drawable.ic_mouse_fill) {
+            if (tool != Tool.DESKTOP) change(Tool.DESKTOP)
+            desk.toggleMouseOnly()
+        }
         Row(Modifier.background(SurfaceFill, CircleShape), verticalAlignment = Alignment.CenterVertically) {
             ToolButton("精确点选", R.drawable.ic_search_plus, tool == Tool.PRECISION) { change(Tool.PRECISION) }
             ToolButton("键盘", R.drawable.ic_keyboard_fill, tool == Tool.TEXT) { change(Tool.TEXT) }
         }
-        Box(Modifier.padding(horizontal = 5.dp).width(1.dp).height(21.dp).background(Color(0x42FFFFFF)))
+        Box(Modifier.padding(horizontal = 5.dp).width(1.dp).height(21.dp).background(Color(0x42FFFFFF))) // design-style: fixed-figma-color v0.6.1-preview DesktopTools.kt:112
         ToolButton("隐藏", R.drawable.ic_eye_pupil_ring_slash) { desk.hideDesktop() }
-        ToolButton("更多", R.drawable.ic_ellipsis, tool == Tool.MORE || tool == Tool.KEYS || tool == Tool.LEAVE) {
+        ToolButton("更多", R.drawable.ic_ellipsis, tool == Tool.MORE || tool == Tool.KEYS || tool == Tool.POINTER || tool == Tool.LEAVE) {
             change(Tool.MORE)
         }
     }
@@ -141,7 +158,7 @@ private fun ReadingMap(view: Viewport, shift: (Pixel) -> Unit) {
         val frame = Size(size.width - 8.dp.toPx(), size.height - 8.dp.toPx())
         val origin = Offset(4.dp.toPx(), 4.dp.toPx())
         val corner = CornerRadius(5.dp.toPx())
-        drawRoundRect(Color(0xFF283D62), origin, frame, corner)
+        drawRoundRect(Color(0xFF283D62), origin, frame, corner) // design-style: fixed-figma-color v0.6.1-preview DesktopTools.kt:144
         drawRoundRect(SecondaryInk.copy(alpha = .65f), origin, frame, corner, style = Stroke(1.dp.toPx()))
         val xScale = frame.width / view.width
         val yScale = frame.height / view.height
@@ -168,13 +185,15 @@ internal fun BoxScope.DeskPanel(
         Tool.MORE -> 260.dp
         Tool.LEAVE -> 444.dp
         Tool.KEYS -> 632.dp
-        Tool.LAYOUT -> 568.dp
+        Tool.LAYOUT -> 608.dp
+        Tool.POINTER -> 472.dp
+        Tool.CUSTOM -> 584.dp
         else -> 696.dp
     }
     Box(Modifier.fillMaxSize().background(Night.copy(alpha = if (tool == Tool.LEAVE) .42f else .075f))
         .pointerInput(tool) { detectTapGestures { change(Tool.DESKTOP) } })
     val placement = when {
-        tool == Tool.MORE || tool == Tool.KEYS || tool == Tool.LAYOUT -> Alignment.TopEnd
+        tool == Tool.MORE || tool == Tool.KEYS || tool == Tool.LAYOUT || tool == Tool.POINTER -> Alignment.TopEnd
         tool == Tool.LEAVE -> Alignment.Center
         tool == Tool.TEXT && (input.lastClick?.let { view.top + it.top * view.scale } ?: Float.MAX_VALUE) <
             (view.visibleTop + view.visibleHeight * .4f) -> Alignment.BottomCenter
@@ -189,18 +208,33 @@ internal fun BoxScope.DeskPanel(
         }), verticalArrangement = Arrangement.spacedBy(if (tool == Tool.MORE) 2.dp else 12.dp)) {
         when (tool) {
             Tool.MORE -> {
-                if (desk.readingCenter == null && !desk.separate) {
+                if (desk.readingCenter == null && !desk.separate && !desk.stageActive) {
                     MenuCommand("放大阅读", R.drawable.ic_expand) { change(Tool.READ) }
                 }
                 MenuCommand("右键", R.drawable.ic_mouse_fill) { change(Tool.RIGHT) }
                 MenuCommand("两点拖放", R.drawable.ic_pointer) { change(Tool.DRAG) }
                 MenuCommand("快捷键", R.drawable.ic_keyboard_fill) { change(Tool.KEYS) }
+                MenuCommand("鼠标设置", R.drawable.ic_sliders_horizontal) { change(Tool.POINTER) }
                 Box(Modifier.padding(horizontal = 12.dp, vertical = 5.dp).fillMaxWidth().height(1.dp).background(SurfaceFill))
                 MenuCommand(if (desk.isDemo) "结束体验" else "断开", R.drawable.ic_arrow_exit_door, leave = true) {
                     if (desk.isDemo) desk.disconnect() else change(Tool.LEAVE)
                 }
             }
             Tool.LAYOUT -> LayoutPanel(desk, focused) { change(Tool.DESKTOP) }
+            Tool.CUSTOM -> ShortcutPanel(desk, focused) { change(Tool.DESKTOP) }
+            Tool.POINTER -> {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("鼠标设置", Modifier.weight(1f), style = labelStyle(22, true))
+                    ToolButton("收起", R.drawable.ic_cross) { change(Tool.DESKTOP) }
+                }
+                PointerOption("反转纵向滚轮", "只影响桌面内的上下滚动", desk.reverseWheel, desk::changeWheel)
+                Box(Modifier.fillMaxWidth().height(1.dp).background(SurfaceFill))
+                PointerOption("显示辅助指针", "系统指针不可见时再开启", desk.showPointer, desk::changePointer)
+                Box(Modifier.fillMaxWidth().height(1.dp).background(SurfaceFill))
+                Text("「键鼠专注」仅作用于远程画面。眼动、手势和系统焦点由 PICO 管理。",
+                    style = labelStyle(15), color = SecondaryInk)
+                PicoSettings(desk)
+            }
             Tool.LEAVE -> {
                 Badge(R.drawable.ic_arrow_exit_door, Warm, 54.dp)
                 Text("断开连接？", style = labelStyle(25, true))
@@ -241,6 +275,34 @@ internal fun BoxScope.DeskPanel(
             }
             else -> Unit
         }
+    }
+}
+
+@Composable
+private fun PicoSettings(desk: DeskController) {
+    val context = LocalContext.current
+    Action("打开 PICO 系统设置", Modifier.fillMaxWidth(), compact = true) {
+        try {
+            context.startActivity(Intent("pui.settings.action.SETTINGS")
+                .setPackage("com.picovr.settings").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (_: ActivityNotFoundException) {
+            desk.message("请从 PICO 控制中心打开系统设置")
+        } catch (_: SecurityException) {
+            desk.message("当前系统不允许应用打开设置")
+        }
+    }
+}
+
+@Composable
+private fun PointerOption(title: String, detail: String, enabled: Boolean, update: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 62.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(title, style = labelStyle(17, true))
+            Text(detail, style = labelStyle(15), color = SecondaryInk)
+        }
+        Switch(checked = enabled, onCheckedChange = update,
+            modifier = Modifier.semantics { contentDescription = title })
     }
 }
 

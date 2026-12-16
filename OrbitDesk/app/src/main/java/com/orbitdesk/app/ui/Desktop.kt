@@ -33,14 +33,15 @@ import com.orbitdesk.app.platform.handle
 import kotlinx.coroutines.delay
 
 @Composable
-internal fun Desktop(desk: DeskController, focused: Boolean, secondary: Boolean) {
+internal fun Desktop(desk: DeskController, windowFocused: Boolean, secondary: Boolean, panelIndex: Int? = null) {
     val input = desk.input ?: return
     val buffer = desk.surface ?: return
     val (span, height) = desk.remoteSize
-    val width = if (desk.separate) desk.display.width else span
-    val first = if (secondary) width else 0
+    val focused = windowFocused && (panelIndex == null || panelIndex == desk.activePanel)
+    val width = if (desk.separate || panelIndex != null) desk.display.width else span
+    val first = (panelIndex ?: if (secondary) 1 else 0) * width
     val surfaceId = remember(input) { Any() }
-    val center = desk.readingCenter
+    val center = if (panelIndex == null) desk.readingCenter else null
     var area by remember { mutableStateOf(IntSize.Zero) }
     val view = remember(width, height, area, center, first) {
         Viewport(width, height, area.width.toFloat(), area.height.toFloat(), center, first)
@@ -50,6 +51,10 @@ internal fun Desktop(desk: DeskController, focused: Boolean, secondary: Boolean)
     var dragStart by remember { mutableStateOf<Pixel?>(null) }
     var cursor by remember { mutableStateOf<Pixel?>(null) }
     var hasFocus by remember { mutableStateOf(false) }
+    val mouseOnly = desk.mouseOnly
+    val showPointer = desk.showPointer
+    // In focus mode, a glance that brings this surface back must not resume typing.
+    var armed by remember(input, windowFocused, mouseOnly, view) { mutableStateOf(!mouseOnly) }
     val focus = remember { FocusRequester() }
     val arrow = remember {
         Path().apply {
@@ -71,16 +76,18 @@ internal fun Desktop(desk: DeskController, focused: Boolean, secondary: Boolean)
         tool = if (tool == next) Tool.DESKTOP else next
     }
     val onSurface = tool == Tool.DESKTOP || tool.transient
-    DisposableEffect(surfaceId, focused, onSurface, hasFocus, view, desk.changing) {
-        if (focused && onSurface && hasFocus && !desk.changing) desk.owner.take(surfaceId)
-        onDispose { desk.owner.drop(surfaceId) }
+    DisposableEffect(surfaceId, focused, onSurface, hasFocus, view, desk.changing, armed) {
+        val claimed = focused && onSurface && hasFocus && armed && !desk.changing
+        if (claimed) desk.owner.take(surfaceId)
+        onDispose { if (claimed) desk.owner.drop(surfaceId) }
     }
-    LaunchedEffect(focused, width, height, area, desk.changing) {
+    LaunchedEffect(focused, width, height, area, desk.changing, mouseOnly, showPointer) {
+        if (!focused && mouseOnly) armed = false
         if (tool.transient || (!focused && tool != Tool.TEXT)) change(Tool.DESKTOP)
         cursor = null
     }
-    LaunchedEffect(tool, focused, center != null, dragStart, desk.changing) {
-        if (focused && onSurface) focus.requestFocus()
+    LaunchedEffect(tool, focused, center != null, dragStart, desk.changing, armed) {
+        if (focused && onSurface && armed) focus.requestFocus()
         if (tool == Tool.RIGHT || tool == Tool.DRAG) {
             delay(if (tool == Tool.RIGHT) 10000L else 30000L)
             change(Tool.DESKTOP)
@@ -88,16 +95,19 @@ internal fun Desktop(desk: DeskController, focused: Boolean, secondary: Boolean)
     }
     Column(Modifier.fillMaxSize().onPreviewKeyEvent { event ->
         val key = event.nativeKeyEvent
-        if (key.keyCode == KeyEvent.KEYCODE_ESCAPE && tool != Tool.DESKTOP) {
+        if (key.keyCode == KeyEvent.KEYCODE_ESCAPE && tool != Tool.DESKTOP && tool != Tool.CUSTOM) {
             if (key.action == KeyEvent.ACTION_DOWN) change(Tool.DESKTOP)
             true
         } else false
     }) {
-        DeskBar(desk, view, tool, lens != null || dragStart != null,
-            focused && hasFocus && tool == Tool.DESKTOP, secondary, ::change)
+        if (panelIndex == null || panelIndex == (desk.display.screens - 1) / 2) {
+            DeskBar(desk, view, tool, lens != null || dragStart != null, windowFocused,
+                focused && hasFocus && armed && tool == Tool.DESKTOP, secondary, ::change)
+        } else Spacer(Modifier.height(64.dp))
         Box(Modifier.fillMaxWidth().weight(1f).clipToBounds()) {
             Canvas(Modifier.fillMaxSize().background(Color.Black)
                 .semantics { contentDescription = when {
+                    panelIndex != null -> "空间屏幕 ${panelIndex + 1}"
                     secondary -> "扩展屏桌面"
                     desk.isDemo -> "离线测试桌面"
                     else -> "远程桌面"
@@ -112,15 +122,16 @@ internal fun Desktop(desk: DeskController, focused: Boolean, secondary: Boolean)
                     }
                 }
                 .onPreviewKeyEvent { event ->
-                    focused && hasFocus && tool == Tool.DESKTOP && desk.owner.owns(surfaceId) &&
+                    focused && hasFocus && armed && tool == Tool.DESKTOP && desk.owner.owns(surfaceId) &&
                         input.handle(event.nativeKeyEvent)
                 }
                 .focusable()
-                .pointerInput(input, view, focused, tool, dragStart, desk.changing) {
-                    if (!focused || !onSurface || area == IntSize.Zero || desk.changing) return@pointerInput
+                .pointerInput(input, view, windowFocused, tool, dragStart, desk.changing, mouseOnly, showPointer) {
+                    if (!windowFocused || !onSurface || area == IntSize.Zero || desk.changing) return@pointerInput
                     try {
                         if (tool.picking) {
-                            aim(view, tool != Tool.PRECISION, { lens }, { lens = it }, { cursor = it }) { point ->
+                            aim(view, mouseOnly, tool != Tool.PRECISION, { lens }, { lens = it },
+                                { if (showPointer) cursor = it }) { point ->
                                 val start = dragStart
                                 when {
                                     point == null -> Unit
@@ -135,11 +146,13 @@ internal fun Desktop(desk: DeskController, focused: Boolean, secondary: Boolean)
                                 change(Tool.DESKTOP)
                             }
                         } else {
-                            forwardPointer(input, view, tool == Tool.RIGHT, {
+                            forwardPointer(input, view, mouseOnly, tool == Tool.RIGHT, {
+                                if (panelIndex != null) desk.activePanel = panelIndex
+                                armed = true
                                 focus.requestFocus()
                                 desk.owner.take(surfaceId)
                             }, { desk.owner.owns(surfaceId) },
-                                { cursor = it }, { change(Tool.DESKTOP) })
+                                { if (showPointer) cursor = it }, { change(Tool.DESKTOP) })
                         }
                     } finally {
                         if (desk.owner.owns(surfaceId)) input.releaseAll()
@@ -167,7 +180,7 @@ internal fun Desktop(desk: DeskController, focused: Boolean, secondary: Boolean)
                     drawCircle(Brand, 3.dp.toPx(), origin)
                 }
                 val point = cursor
-                if (point != null && focused && onSurface) {
+                if (showPointer && point != null && focused && onSurface) {
                     val origin = if (zoom == null)
                         Offset(view.left + point.left * view.scale, view.top + point.top * view.scale)
                     else Offset(zoom.left + (point.left + .5f - zoom.sourceLeft) * zoom.zoom,
@@ -180,7 +193,7 @@ internal fun Desktop(desk: DeskController, focused: Boolean, secondary: Boolean)
                     drawContext.canvas.restore()
                 }
             }
-            DeskPanel(desk, input, tool, view, focused && !desk.changing, ::change)
+            DeskPanel(desk, input, tool, view, windowFocused && !desk.changing, ::change)
         }
     }
 }
@@ -213,7 +226,7 @@ private fun DrawScope.drawLens(buffer: DisplayBuffer, view: Viewport, lens: Prec
 }
 
 private suspend fun PointerInputScope.aim(
-    view: Viewport, singleTap: Boolean, current: () -> PrecisionLens?, select: (PrecisionLens) -> Unit,
+    view: Viewport, mouseOnly: Boolean, singleTap: Boolean, current: () -> PrecisionLens?, select: (PrecisionLens) -> Unit,
     cursor: (Pixel?) -> Unit, finish: (Pixel?) -> Unit
 ) {
     awaitPointerEventScope {
@@ -221,7 +234,9 @@ private suspend fun PointerInputScope.aim(
         var beganInside = false
         while (true) {
             val event = awaitPointerEvent(PointerEventPass.Initial)
-            val change = event.changes.firstOrNull { owner == null || it.id == owner } ?: continue
+            val change = event.changes.firstOrNull {
+                (owner == null || it.id == owner) && it.allowedOnDesktop(mouseOnly)
+            } ?: continue
             val position = change.position
             val lens = current()
             val point = if (lens != null) lens.position(position.x, position.y)
@@ -249,14 +264,16 @@ private suspend fun PointerInputScope.aim(
 }
 
 private suspend fun PointerInputScope.forwardPointer(
-    input: RemoteInput, view: Viewport, right: Boolean, focus: () -> Unit,
+    input: RemoteInput, view: Viewport, mouseOnly: Boolean, right: Boolean, focus: () -> Unit,
     active: () -> Boolean, cursor: (Pixel?) -> Unit, done: () -> Unit
 ) {
     awaitPointerEventScope {
         var owner: PointerId? = null
         while (true) {
             val event = awaitPointerEvent(PointerEventPass.Initial)
-            val change = event.changes.firstOrNull { owner == null || it.id == owner } ?: continue
+            val change = event.changes.firstOrNull {
+                (owner == null || it.id == owner) && it.allowedOnDesktop(mouseOnly)
+            } ?: continue
             val position = change.position
             if (!active() && event.type != PointerEventType.Press) continue
             val point = view.position(position.x, position.y, input.dragging)

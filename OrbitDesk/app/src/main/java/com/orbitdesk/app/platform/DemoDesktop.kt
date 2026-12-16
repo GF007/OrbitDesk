@@ -25,7 +25,7 @@ private const val TASKBAR_BOTTOM = 1064f
 private const val NOTE_WIDTH = 940f
 private const val NOTE_HEIGHT = 570f
 private const val ANIMATION_DELAY_MS = 450L
-private const val MAX_DEMO_SCREENS = 2
+private const val MAX_DEMO_SCREENS = 3
 
 class DemoDesktop(
     val width: Int,
@@ -73,6 +73,9 @@ class DemoDesktop(
 
     private var noteX = (DESIGN_WIDTH - NOTE_WIDTH) / 2
     private var noteY = (TASKBAR_TOP - NOTE_HEIGHT) / 2
+    private var noteWidth = NOTE_WIDTH
+    private var noteHeight = NOTE_HEIGHT
+    private var windowRestoreFrame: DemoWindowFrame? = null
     private var noteVisible = true
     private var noteCollapsed = false
     private var noteScroll = 0f
@@ -104,6 +107,9 @@ class DemoDesktop(
     private data class WorkspaceState(
         var noteX: Float,
         var noteY: Float,
+        var noteWidth: Float,
+        var noteHeight: Float,
+        var windowRestoreFrame: DemoWindowFrame?,
         var noteVisible: Boolean,
         var noteCollapsed: Boolean,
         var noteScroll: Float,
@@ -197,8 +203,8 @@ class DemoDesktop(
 
         if (isMove) {
             if (draggingNote && leftPressed && noteVisible && !noteCollapsed) {
-                val nextX = (x - dragOffsetX).coerceIn(40f, desktopDesignWidth() - NOTE_WIDTH - 40f)
-                val nextY = (y - dragOffsetY).coerceIn(100f, TASKBAR_TOP - NOTE_HEIGHT - 18f)
+                val nextX = (x - dragOffsetX).coerceIn(40f, desktopDesignWidth() - noteWidth - 40f)
+                val nextY = (y - dragOffsetY).coerceIn(100f, TASKBAR_TOP - noteHeight - 18f)
                 if (nextX != noteX || nextY != noteY) {
                     noteX = nextX
                     noteY = nextY
@@ -274,6 +280,13 @@ class DemoDesktop(
             return
         }
 
+        if (!down && suppressTextUntilModifiersRelease) {
+            if (heldKeys.none { isShortcutModifier(it) }) {
+                suppressTextUntilModifiersRelease = false
+            }
+            invalidateDesktop()
+            return
+        }
         if (!down && heldKeys.none { isShortcutModifier(it) }) {
             suppressTextUntilModifiersRelease = false
         }
@@ -349,6 +362,8 @@ class DemoDesktop(
         add(noteScroll.toBits().toLong())
         add(if (noteVisible) 1L else 0L)
         add(if (noteCollapsed) 1L else 0L)
+        add(noteWidth.toBits().toLong())
+        add(noteHeight.toBits().toLong())
         add(if (launcherVisible) 1L else 0L)
         add(if (contextMenuVisible) 1L else 0L)
         add(contextX.toBits().toLong())
@@ -603,8 +618,7 @@ class DemoDesktop(
         val status = taskbarStatusBounds()
         fillPaint.color = if (activityFlash > 0) Color.rgb(109, 177, 236) else Color.rgb(104, 137, 158)
         canvas.drawCircle(status.left + 10f, status.centerY(), 6f, fillPaint)
-        val screenLabel = if (screenCount == 1) "" else
-            " · ${if (screenIndex == 0) "主屏" else "副屏"}"
+        val screenLabel = if (screenCount == 1) "" else " · ${screenName(screenIndex)}"
         text(
             canvas,
             shorten("离线体验$screenLabel · 工作区 ${currentWorkspace + 1} · ${shorten(lastInput, 22)}", 42),
@@ -628,7 +642,7 @@ class DemoDesktop(
 
     private fun drawScreenLabel(canvas: Canvas, screenIndex: Int) {
         if (screenCount == 1) return
-        val label = if (screenIndex == 0) "主屏" else "副屏"
+        val label = screenName(screenIndex)
         val badge = RectF(DESIGN_WIDTH - 154f, 28f, DESIGN_WIDTH - 28f, 70f)
         fillRoundRect(canvas, badge, 16f, Color.argb(128, 27, 40, 50))
         strokeRoundRect(canvas, badge, 16f, Color.argb(128, 164, 194, 205), 1.5f)
@@ -637,17 +651,17 @@ class DemoDesktop(
     }
 
     private fun drawNote(canvas: Canvas) {
-        val noteHeight = if (noteCollapsed) 72f else NOTE_HEIGHT
-        val shadow = RectF(noteX + 14f, noteY + 18f, noteX + NOTE_WIDTH + 18f, noteY + noteHeight + 22f)
+        val windowHeight = if (noteCollapsed) 72f else noteHeight
+        val shadow = RectF(noteX + 14f, noteY + 18f, noteX + noteWidth + 18f, noteY + windowHeight + 22f)
         fillRoundRect(canvas, shadow, 28f, Color.argb(72, 7, 14, 20))
-        fillRoundRect(canvas, RectF(noteX + 4f, noteY + 6f, noteX + NOTE_WIDTH + 6f, noteY + noteHeight + 8f), 26f, Color.argb(34, 123, 169, 204))
-        val window = RectF(noteX, noteY, noteX + NOTE_WIDTH, noteY + noteHeight)
+        fillRoundRect(canvas, RectF(noteX + 4f, noteY + 6f, noteX + noteWidth + 6f, noteY + windowHeight + 8f), 26f, Color.argb(34, 123, 169, 204))
+        val window = RectF(noteX, noteY, noteX + noteWidth, noteY + windowHeight)
         fillPaint.alpha = 255
         fillPaint.shader = LinearGradient(
             noteX,
             noteY,
             noteX,
-            noteY + noteHeight,
+            noteY + windowHeight,
             Color.rgb(255, 254, 249),
             Color.rgb(244, 243, 237),
             Shader.TileMode.CLAMP
@@ -656,10 +670,10 @@ class DemoDesktop(
         fillPaint.shader = null
         strokeRoundRect(canvas, window, 28f, Color.argb(128, 195, 199, 198), 1.5f)
         val barColor = if (draggingNote) Color.rgb(49, 72, 96) else Color.rgb(42, 49, 58)
-        fillRoundRect(canvas, RectF(noteX, noteY, noteX + NOTE_WIDTH, noteY + 72f), 28f, barColor)
+        fillRoundRect(canvas, RectF(noteX, noteY, noteX + noteWidth, noteY + 72f), 28f, barColor)
         if (!noteCollapsed) {
             fillPaint.color = barColor
-            canvas.drawRect(noteX, noteY + 32f, noteX + NOTE_WIDTH, noteY + 72f, fillPaint)
+            canvas.drawRect(noteX, noteY + 32f, noteX + noteWidth, noteY + 72f, fillPaint)
             fillPaint.color = Color.rgb(86, 154, 224)
             canvas.drawRect(noteX + 34f, noteY + 70f, noteX + 192f, noteY + 72f, fillPaint)
         }
@@ -673,13 +687,13 @@ class DemoDesktop(
         val contentLeft = noteX + 54f
         val offset = -noteScroll
         canvas.save()
-        canvas.clipRect(contentLeft, noteY + 88f, noteX + NOTE_WIDTH - 48f, noteY + NOTE_HEIGHT - 112f)
+        canvas.clipRect(contentLeft, noteY + 88f, noteX + noteWidth - 48f, noteY + noteHeight - 112f)
         text(canvas, "试试桌面操作", contentLeft, noteY + 142f + offset, 36f, Color.rgb(35, 47, 56), bold = true)
         text(canvas, "拖动标题栏移动窗口，用滚轮浏览这页笔记。", contentLeft,
             noteY + 204f + offset, 24f, Color.rgb(76, 88, 94))
         text(canvas, "点上方的键盘图标，写一句话并发送。", contentLeft,
             noteY + 250f + offset, 24f, Color.rgb(76, 88, 94))
-        val inputCard = RectF(contentLeft, noteY + 294f + offset, noteX + NOTE_WIDTH - 56f, noteY + 398f + offset)
+        val inputCard = RectF(contentLeft, noteY + 294f + offset, noteX + noteWidth - 56f, noteY + 398f + offset)
         fillRoundRect(canvas, inputCard, 18f, Color.rgb(241, 244, 242))
         strokeRoundRect(canvas, inputCard, 18f,
             if (inputPreview.isEmpty()) Color.rgb(214, 221, 220) else Color.rgb(99, 157, 218),
@@ -695,7 +709,7 @@ class DemoDesktop(
             noteY + 441f + offset, 21f, Color.rgb(98, 108, 108))
         canvas.restore()
 
-        val scrollTrack = RectF(noteX + NOTE_WIDTH - 30f, noteY + 124f, noteX + NOTE_WIDTH - 18f, noteY + NOTE_HEIGHT - 132f)
+        val scrollTrack = RectF(noteX + noteWidth - 30f, noteY + 124f, noteX + noteWidth - 18f, noteY + noteHeight - 132f)
         fillRoundRect(canvas, scrollTrack, 6f, Color.rgb(220, 225, 222))
         val thumbTop = scrollTrack.top + noteScroll / 72f * (scrollTrack.height() - 58f)
         fillRoundRect(canvas, RectF(scrollTrack.left, thumbTop, scrollTrack.right, thumbTop + 58f), 6f, Color.rgb(71, 139, 211))
@@ -770,7 +784,7 @@ class DemoDesktop(
                 if (panelActive) 2f else 1.5f
             )
             val screenLabel = if (screenCount == 1) "任务视图" else
-                "任务视图 · ${if (screenIndex == 0) "主屏" else "副屏"}"
+                "任务视图 · ${screenName(screenIndex)}"
             text(canvas, screenLabel, panel.left + 30f, panel.top + 40f, 25f,
                 Color.rgb(246, 249, 247), bold = true)
             val countOnScreen = workspaces.indices.count { workspaceScreen(it) == screenIndex }
@@ -918,9 +932,9 @@ class DemoDesktop(
             val miniNoteWidth = rect.width() * 0.56f
             val miniNoteHeight = if (state.noteCollapsed) 28f else (rect.height() * 0.48f).coerceAtLeast(64f)
             val noteLeft = when (noteLocation(state)) {
-                "副屏" -> rect.right - miniNoteWidth - 22f
                 "跨屏" -> rect.centerX() - miniNoteWidth / 2f
-                else -> rect.left + 22f
+                "主屏" -> rect.left + 22f
+                else -> rect.right - miniNoteWidth - 22f
             }
             val noteTop = rect.top + if (state.noteCollapsed) 22f else rect.height() * 0.22f
             val miniNote = RectF(noteLeft, noteTop, noteLeft + miniNoteWidth, noteTop + miniNoteHeight)
@@ -988,11 +1002,9 @@ class DemoDesktop(
     }
 
     private fun noteLocation(state: WorkspaceState): String {
-        return when {
-            state.noteX + NOTE_WIDTH <= DESIGN_WIDTH -> "主屏"
-            state.noteX >= DESIGN_WIDTH -> "副屏"
-            else -> "跨屏"
-        }
+        val firstScreen = screenIndexAt(state.noteX)
+        val lastScreen = screenIndexAt((state.noteX + state.noteWidth - 0.01f).coerceAtLeast(state.noteX))
+        return if (firstScreen == lastScreen) screenName(firstScreen) else "跨屏"
     }
 
     private fun handleTaskViewClick(x: Float, y: Float) {
@@ -1104,6 +1116,15 @@ class DemoDesktop(
         activityFlash = 4
     }
 
+    private fun resetNoteFrame() {
+        noteWidth = NOTE_WIDTH
+        noteHeight = NOTE_HEIGHT
+        noteX = (DESIGN_WIDTH - noteWidth) / 2f
+        noteY = (TASKBAR_TOP - noteHeight) / 2f
+        windowRestoreFrame = null
+        clampNoteToScreens()
+    }
+
     private fun desktopDesignWidth(): Float = DESIGN_WIDTH * screenCount
 
     private fun screenOrigin(index: Int): Float {
@@ -1114,15 +1135,35 @@ class DemoDesktop(
         return (x / DESIGN_WIDTH).toInt().coerceIn(0, screenCount - 1)
     }
 
+    private fun screenName(screenIndex: Int): String {
+        return when {
+            screenIndex == 0 -> "主屏"
+            screenCount == 2 -> "副屏"
+            screenIndex == 1 -> "中屏"
+            else -> "右屏"
+        }
+    }
+
     private fun clampNoteToScreens() {
-        noteX = noteX.coerceIn(40f, desktopDesignWidth() - NOTE_WIDTH - 40f)
-        noteY = noteY.coerceIn(100f, TASKBAR_TOP - NOTE_HEIGHT - 18f)
+        val frame = DemoDesktopWindowLogic.clamp(
+            DemoWindowFrame(noteX, noteY, noteWidth, noteHeight), screenCount
+        )
+        noteX = frame.left
+        noteY = frame.top
+        noteWidth = frame.width
+        noteHeight = frame.height
+        windowRestoreFrame = windowRestoreFrame?.let {
+            DemoDesktopWindowLogic.clamp(it, screenCount)
+        }
     }
 
     private fun captureWorkspace(): WorkspaceState {
         return WorkspaceState(
             noteX = noteX,
             noteY = noteY,
+            noteWidth = noteWidth,
+            noteHeight = noteHeight,
+            windowRestoreFrame = windowRestoreFrame,
             noteVisible = noteVisible,
             noteCollapsed = noteCollapsed,
             noteScroll = noteScroll,
@@ -1140,6 +1181,9 @@ class DemoDesktop(
         return WorkspaceState(
             noteX = (DESIGN_WIDTH - NOTE_WIDTH) / 2,
             noteY = (TASKBAR_TOP - NOTE_HEIGHT) / 2,
+            noteWidth = NOTE_WIDTH,
+            noteHeight = NOTE_HEIGHT,
+            windowRestoreFrame = null,
             noteVisible = true,
             noteCollapsed = false,
             noteScroll = 0f,
@@ -1161,6 +1205,9 @@ class DemoDesktop(
         val state = workspaces[index]
         noteX = state.noteX
         noteY = state.noteY
+        noteWidth = state.noteWidth
+        noteHeight = state.noteHeight
+        windowRestoreFrame = state.windowRestoreFrame
         noteVisible = state.noteVisible
         noteCollapsed = state.noteCollapsed
         noteScroll = state.noteScroll
@@ -1208,6 +1255,8 @@ class DemoDesktop(
     private fun handleShortcut(scanCode: Int): Boolean {
         val metaHeld = heldKeys.any { isMetaKey(it) }
         val ctrlHeld = heldKeys.any { isCtrlKey(it) }
+        val altHeld = heldKeys.any { isAltKey(it) }
+        val shiftHeld = heldKeys.any { isShiftKey(it) }
         return when {
             taskViewVisible && scanCode == KEY_ESCAPE -> {
                 taskViewVisible = false
@@ -1226,6 +1275,38 @@ class DemoDesktop(
                 switchWorkspace(1)
                 true
             }
+            metaHeld && shiftHeld && scanCode == KEY_LEFT -> {
+                applyWindowAction(DemoWindowAction.MOVE_LEFT)
+                true
+            }
+            metaHeld && shiftHeld && scanCode == KEY_RIGHT -> {
+                applyWindowAction(DemoWindowAction.MOVE_RIGHT)
+                true
+            }
+            metaHeld && scanCode == KEY_LEFT -> {
+                applyWindowAction(DemoWindowAction.SNAP_LEFT)
+                true
+            }
+            metaHeld && scanCode == KEY_RIGHT -> {
+                applyWindowAction(DemoWindowAction.SNAP_RIGHT)
+                true
+            }
+            metaHeld && scanCode == KEY_UP -> {
+                applyWindowAction(DemoWindowAction.MAXIMIZE)
+                true
+            }
+            metaHeld && scanCode == KEY_DOWN -> {
+                applyWindowAction(DemoWindowAction.RESTORE)
+                true
+            }
+            altHeld && scanCode == KEY_TAB -> {
+                setInput("Alt+Tab · 本地仅有记事本窗口")
+                true
+            }
+            metaHeld && scanCode == KEY_Z -> {
+                setInput("Win+Z · 本地未模拟贴靠布局面板")
+                true
+            }
             metaHeld && scanCode == KEY_TAB -> {
                 taskViewVisible = !taskViewVisible
                 setInput(if (taskViewVisible) "任务视图 · 已打开" else "任务视图 · 已关闭")
@@ -1233,6 +1314,53 @@ class DemoDesktop(
             }
             else -> false
         }
+    }
+
+    private fun applyWindowAction(action: DemoWindowAction) {
+        val actionLabel = when (action) {
+            DemoWindowAction.SNAP_LEFT -> "Win+←"
+            DemoWindowAction.SNAP_RIGHT -> "Win+→"
+            DemoWindowAction.MAXIMIZE -> "Win+↑"
+            DemoWindowAction.RESTORE -> "Win+↓"
+            DemoWindowAction.MOVE_LEFT -> "Win+Shift+←"
+            DemoWindowAction.MOVE_RIGHT -> "Win+Shift+→"
+        }
+        if (!noteVisible) {
+            setInput("$actionLabel · 没有可操作的窗口")
+            return
+        }
+        if (action == DemoWindowAction.RESTORE && windowRestoreFrame == null) {
+            noteCollapsed = !noteCollapsed
+            setInput("$actionLabel · 记事本已${if (noteCollapsed) "折叠" else "展开"}")
+            return
+        }
+
+        noteCollapsed = false
+        val transition = DemoDesktopWindowLogic.apply(
+            action = action,
+            frame = DemoWindowFrame(noteX, noteY, noteWidth, noteHeight),
+            restoreFrame = windowRestoreFrame,
+            screenCount = screenCount
+        )
+        noteX = transition.frame.left
+        noteY = transition.frame.top
+        noteWidth = transition.frame.width
+        noteHeight = transition.frame.height
+        windowRestoreFrame = transition.restoreFrame
+
+        val message = when (action) {
+            DemoWindowAction.SNAP_LEFT -> "$actionLabel · 已贴靠左半屏"
+            DemoWindowAction.SNAP_RIGHT -> "$actionLabel · 已贴靠右半屏"
+            DemoWindowAction.MAXIMIZE -> "$actionLabel · 记事本已最大化"
+            DemoWindowAction.RESTORE -> if (transition.changed) "$actionLabel · 记事本已还原" else "$actionLabel · 已是还原状态"
+            DemoWindowAction.MOVE_LEFT, DemoWindowAction.MOVE_RIGHT -> if (transition.changed) {
+                "$actionLabel · 已移到${screenName(screenIndexAt(noteX + noteWidth / 2f))}"
+            } else {
+                val edge = if (action == DemoWindowAction.MOVE_LEFT) "最左" else "最右"
+                "$actionLabel · 已在${edge}屏"
+            }
+        }
+        setInput(message)
     }
 
     private fun isMetaKey(scanCode: Int): Boolean {
@@ -1243,8 +1371,16 @@ class DemoDesktop(
         return scanCode == KEY_CTRL_LEFT || scanCode == KEY_CTRL_RIGHT
     }
 
+    private fun isAltKey(scanCode: Int): Boolean {
+        return scanCode == KEY_ALT_LEFT || scanCode == KEY_ALT_RIGHT
+    }
+
+    private fun isShiftKey(scanCode: Int): Boolean {
+        return scanCode == KEY_SHIFT_LEFT || scanCode == KEY_SHIFT_RIGHT
+    }
+
     private fun isShortcutModifier(scanCode: Int): Boolean {
-        return isMetaKey(scanCode) || isCtrlKey(scanCode)
+        return isMetaKey(scanCode) || isCtrlKey(scanCode) || isAltKey(scanCode) || isShiftKey(scanCode)
     }
 
     private fun toDesignX(value: Int): Float {
@@ -1256,15 +1392,15 @@ class DemoDesktop(
     }
 
     private fun noteBodyBounds(): RectF {
-        return RectF(noteX + 18f, noteY + 84f, noteX + NOTE_WIDTH - 42f, noteY + NOTE_HEIGHT - 104f)
+        return RectF(noteX + 18f, noteY + 84f, noteX + noteWidth - 42f, noteY + noteHeight - 104f)
     }
 
     private fun clearButtonBounds(): RectF {
-        return RectF(noteX + 54f, noteY + NOTE_HEIGHT - 82f, noteX + 252f, noteY + NOTE_HEIGHT - 26f)
+        return RectF(noteX + 54f, noteY + noteHeight - 82f, noteX + 252f, noteY + noteHeight - 26f)
     }
 
     private fun resetButtonBounds(): RectF {
-        return RectF(noteX + 272f, noteY + NOTE_HEIGHT - 82f, noteX + 480f, noteY + NOTE_HEIGHT - 26f)
+        return RectF(noteX + 272f, noteY + noteHeight - 82f, noteX + 480f, noteY + noteHeight - 26f)
     }
 
     private fun taskbarBounds(): RectF = RectF(72f, TASKBAR_TOP, 1848f, TASKBAR_BOTTOM)
@@ -1277,9 +1413,9 @@ class DemoDesktop(
 
     private fun taskbarStatusBounds(): RectF = RectF(672f, TASKBAR_TOP + 11f, 1518f, TASKBAR_TOP + 67f)
 
-    private fun closeButtonBounds(): RectF = RectF(noteX + NOTE_WIDTH - 64f, noteY + 8f, noteX + NOTE_WIDTH - 8f, noteY + 64f)
+    private fun closeButtonBounds(): RectF = RectF(noteX + noteWidth - 64f, noteY + 8f, noteX + noteWidth - 8f, noteY + 64f)
 
-    private fun minimizeButtonBounds(): RectF = RectF(noteX + NOTE_WIDTH - 128f, noteY + 8f, noteX + NOTE_WIDTH - 72f, noteY + 64f)
+    private fun minimizeButtonBounds(): RectF = RectF(noteX + noteWidth - 128f, noteY + 8f, noteX + noteWidth - 72f, noteY + 64f)
 
     private fun launcherOpenBounds(): RectF {
         val panel = launcherBounds()
@@ -1363,8 +1499,7 @@ class DemoDesktop(
                         setInput("启动菜单 · 已清空文字")
                     }
                     launcherResetBounds().contains(launcherX, y) -> {
-                        noteX = (DESIGN_WIDTH - NOTE_WIDTH) / 2
-                        noteY = (TASKBAR_TOP - NOTE_HEIGHT) / 2
+                        resetNoteFrame()
                         noteScroll = 0f
                         noteVisible = true
                         noteCollapsed = false
@@ -1382,7 +1517,7 @@ class DemoDesktop(
         if (noteVisible) {
             val close = closeButtonBounds()
             val minimize = minimizeButtonBounds()
-            val header = RectF(noteX, noteY, noteX + NOTE_WIDTH, noteY + 72f)
+            val header = RectF(noteX, noteY, noteX + noteWidth, noteY + 72f)
             when {
                 close.contains(x, y) -> {
                     noteVisible = false
@@ -1413,8 +1548,7 @@ class DemoDesktop(
                     return
                 }
                 !noteCollapsed && resetButtonBounds().contains(x, y) -> {
-                    noteX = (DESIGN_WIDTH - NOTE_WIDTH) / 2
-                    noteY = (TASKBAR_TOP - NOTE_HEIGHT) / 2
+                    resetNoteFrame()
                     noteScroll = 0f
                     setInput("记事本按钮 · 窗口已复位")
                     return
@@ -1540,8 +1674,15 @@ class DemoDesktop(
         const val KEY_ESCAPE = 0x01
         const val KEY_TAB = 0x0f
         const val KEY_D = 0x20
+        const val KEY_Z = 0x2c
+        const val KEY_SHIFT_LEFT = 0x2a
+        const val KEY_SHIFT_RIGHT = 0x36
+        const val KEY_ALT_LEFT = 0x38
+        const val KEY_ALT_RIGHT = 0x138
         const val KEY_LEFT = 0x14b
         const val KEY_RIGHT = 0x14d
+        const val KEY_UP = 0x148
+        const val KEY_DOWN = 0x150
         const val KEY_CTRL_LEFT = 0x1d
         const val KEY_CTRL_RIGHT = 0x11d
         const val KEY_META_LEFT = 0x15b

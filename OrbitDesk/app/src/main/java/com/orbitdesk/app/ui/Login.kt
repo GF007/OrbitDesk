@@ -9,6 +9,8 @@ import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -37,6 +39,9 @@ import com.pico.spatial.ui.design.SegmentControl
 import com.pico.spatial.ui.design.SegmentControlDefaults
 import com.pico.spatial.ui.design.SegmentItem
 import com.pico.spatial.ui.design.TextField
+import com.pico.spatial.ui.design.IconButton
+import com.pico.spatial.ui.design.IconButtonDefaults
+import com.pico.spatial.ui.platform.LocalSpatialContainerStateManager
 
 private enum class Form { LOGIN, OPTIONS, DISPLAYS, REMOVE }
 
@@ -157,11 +162,13 @@ internal fun Login(desk: DeskController) {
                         }
                     }
                     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                        Field("密码", if (desk.hasPassword) "已保存，可直接连接" else "Windows 账户密码",
-                            password, R.drawable.ic_lock,
-                            KeyboardType.Password, submit = ::connect) {
-                            password = it
-                            desk.edit(profile)
+                        key(desk.selected, profile.id) {
+                            Field("密码", if (desk.hasPassword) "已保存，可直接连接" else "Windows 账户密码",
+                                password, R.drawable.ic_lock,
+                                KeyboardType.Password, submit = ::connect) {
+                                password = it
+                                desk.edit(profile)
+                            }
                         }
                         Row(Modifier.fillMaxWidth().heightIn(min = 44.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -187,8 +194,10 @@ internal fun Login(desk: DeskController) {
                         val size = profile.display
                         val sizeText = if (size.width * 9 == size.height * 16) size.height.toString() + "p"
                             else size.width.toString() + " × " + size.height
-                        val kind = if (size.screens == 2) "双屏" else "单屏"
-                        Action("$kind · $sizeText", Modifier.semantics { contentDescription = "显示设置" },
+                        val kind = size.screenLabel
+                        val scaleText = if (profile.desktopScale > 0) " · ${profile.desktopScale}%" else ""
+                        Action("$kind · $sizeText$scaleText", Modifier.weight(1f, fill = false)
+                            .semantics { contentDescription = "显示设置" },
                             compact = true, quiet = true, icon = R.drawable.ic_windows_overlapping, onClick = ::displays)
                         Action("连接选项", compact = true, quiet = true, icon = R.drawable.ic_sliders_horizontal) {
                             desk.edit(profile)
@@ -233,8 +242,8 @@ internal fun Login(desk: DeskController) {
                         }
                     }
                 }
-                Form.DISPLAYS -> DisplayOptions(profile.display) { result ->
-                    if (result != null) edit(profile.copy(display = result))
+                Form.DISPLAYS -> DisplayOptions(profile) { result ->
+                    if (result != null) edit(result)
                     form = returnTo
                 }
                 Form.REMOVE -> {
@@ -259,7 +268,7 @@ internal fun Login(desk: DeskController) {
 @Composable
 private fun DisplaySegments(labels: List<String>, selectedIndex: Int, select: (Int) -> Unit) {
     SegmentControl(modifier = Modifier.fillMaxWidth().height(54.dp),
-        backgroundColor = Color(0x150B203C), cornerRadius = 18.dp) {
+        backgroundColor = Color(0x150B203C), cornerRadius = 18.dp) { // design-style: fixed-figma-color v0.6.1-preview Login.kt:262
         labels.forEachIndexed { index, title ->
             val active = selectedIndex == index
             SegmentItem(selected = active, onClick = { select(index) },
@@ -272,13 +281,15 @@ private fun DisplaySegments(labels: List<String>, selectedIndex: Int, select: (I
 }
 
 @Composable
-private fun DisplayOptions(display: DisplayPlan, done: (DisplayPlan?) -> Unit) {
+private fun DisplayOptions(profile: Computer, done: (Computer?) -> Unit) {
+    val display = profile.display
+    var scale by remember { mutableIntStateOf(profile.desktopScale) }
     var width by remember { mutableStateOf(display.width.toString()) }
     var height by remember { mutableStateOf(display.height.toString()) }
     var count by remember { mutableIntStateOf(display.screens) }
     val plan = DisplayPlan(width.toIntOrNull() ?: 0, height.toIntOrNull() ?: 0, count)
     PageHeading("显示设置", "接回已有会话时，尽量沿用原来的屏数和分辨率。")
-    DisplaySegments(listOf("单屏", "双屏"), count - 1) { count = it + 1 }
+    DisplaySegments(listOf("单屏", "双屏", "三屏"), count - 1) { count = it + 1 }
     val sizes = listOf(DisplayPlan.HD, DisplayPlan(), DisplayPlan(2560, 1440))
     DisplaySegments(sizes.map { "${it.height}p" }, sizes.indexOf(plan.copy(screens = 1))) {
         width = sizes[it].width.toString()
@@ -296,12 +307,22 @@ private fun DisplayOptions(display: DisplayPlan, done: (DisplayPlan?) -> Unit) {
             }
         }
     }
-    if (!plan.valid) Notice("每屏至少 640 × 480，宽度为偶数，总像素不超过 4K。")
-    else Text(if (count == 2) "主屏在左，副屏在右。需远端支持多显示器。" else "调整空间窗大小不会改变远端分辨率。",
+    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+        Text(if (scale == 0) "缩放 · 由 Windows 决定" else "Windows 缩放 · $scale%",
+            style = labelStyle(16, true))
+        DisplaySegments(Computer.scales.map { if (it == 0) "自动" else "$it%" }, Computer.scales.indexOf(scale)) {
+            scale = Computer.scales[it]
+        }
+    }
+    if (!plan.valid) Notice(if (count == 3) "三屏建议每屏 1080p，总宽不超过 8192，像素不超过 4K。"
+        else "每屏至少 640 × 480，宽度为偶数，总像素不超过 4K。")
+    else Text(if (count > 1) "主屏在左，扩展屏向右并排。需远端支持多显示器。" else "调整空间窗大小不会改变远端分辨率。",
         style = labelStyle(15), color = NoteInk)
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Action("取消", Modifier.weight(1f)) { done(null) }
-        Action("应用", Modifier.weight(1f), primary = true, enabled = plan.valid) { done(plan) }
+        Action("应用", Modifier.weight(1f), primary = true, enabled = plan.valid) {
+            done(profile.copy(display = plan, desktopScale = scale))
+        }
     }
 }
 
@@ -325,6 +346,11 @@ private fun Field(
     val focus = LocalFocusManager.current
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
+    val password = type == KeyboardType.Password
+    val canReveal = password && value.isNotEmpty() && LocalWindowInfo.current.isWindowFocused &&
+        LocalSpatialContainerStateManager.current.isFocused.value
+    var revealed by remember(canReveal) { mutableStateOf(false) }
+    LaunchedEffect(focused) { if (!focused) revealed = false }
     val shape = RoundedCornerShape(16.dp)
     val fieldStyle = labelStyle(17).copy(lineHeight = 33.sp)
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(7.dp)) {
@@ -332,6 +358,16 @@ private fun Field(
         TextField(value = value, onValueChange = change, colors = orbitFieldColors(), textStyle = fieldStyle,
             interactionSource = interaction, cornerRadius = 16.dp,
             leadingContent = { Glyph(icon, if (focused) Brand else NoteInk, 23.dp) },
+            trailingContent = if (!password) null else ({
+                IconButton(onClick = { revealed = !revealed }, enabled = canReveal,
+                    modifier = Modifier.size(46.dp).focusProperties { canFocus = false }
+                        .semantics { contentDescription = if (revealed) "隐藏密码" else "显示密码" },
+                    colors = IconButtonDefaults.iconButtonColors(containerColor = Color.Transparent,
+                        contentColor = NoteInk)) {
+                    Glyph(if (revealed) R.drawable.ic_eye_pupil_ring_slash else R.drawable.ic_eye_pupil_ring,
+                        if (revealed) Brand else NoteInk.copy(alpha = if (canReveal) 1f else .45f), 22.dp)
+                }
+            }),
             placeholder = { Text(hint, color = NoteInk, style = fieldStyle, maxLines = 1, overflow = TextOverflow.Ellipsis) },
             modifier = Modifier.fillMaxWidth().height(56.dp)
                 .border(if (focused) 2.dp else 1.dp, if (focused) Brand else Rule, shape)
@@ -340,7 +376,7 @@ private fun Field(
                 imeAction = if (next) ImeAction.Next else ImeAction.Done),
             keyboardActions = KeyboardActions(onNext = { focus.moveFocus(FocusDirection.Next) },
                 onDone = { if (submit != null) submit() else focus.clearFocus() }),
-            visualTransformation = if (type == KeyboardType.Password) PasswordVisualTransformation()
+            visualTransformation = if (password && !revealed) PasswordVisualTransformation()
                 else VisualTransformation.None, singleLine = true)
     }
 }

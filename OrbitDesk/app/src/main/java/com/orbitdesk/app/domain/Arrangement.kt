@@ -2,14 +2,20 @@ package com.orbitdesk.app.domain
 
 /** A view change never negotiates a new Windows resolution. */
 enum class Arrangement(val title: String) {
-    SINGLE("单屏"), JOINED("连续双屏"), SEPARATE("独立双窗");
+    SINGLE("单屏"), JOINED("连续双屏"), TRIPLE("三屏并排"), SEPARATE("独立双窗");
 
-    fun target(current: DisplayPlan) =
-        Workspace(current.copy(screens = if (this == SINGLE) 1 else 2), separate = this == SEPARATE)
+    fun target(current: DisplayPlan): Workspace {
+        val count = when (this) { SINGLE -> 1; TRIPLE -> 3; else -> 2 }
+        val next = current.copy(screens = count)
+        // A new resolution always goes through the existing confirmation dialog.
+        val plan = if (this == TRIPLE && !next.valid) DisplayPlan(screens = 3) else next
+        return Workspace(plan, separate = this == SEPARATE)
+    }
 
     companion object {
         fun of(plan: DisplayPlan, separate: Boolean) = when {
             plan.screens == 1 -> SINGLE
+            plan.screens == 3 -> TRIPLE
             separate -> SEPARATE
             else -> JOINED
         }

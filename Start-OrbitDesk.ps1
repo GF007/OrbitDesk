@@ -2,7 +2,7 @@ param([switch]$Install)
 $ErrorActionPreference = 'Stop'
 $avd = 'Pico_Emulator_6_3'
 $app = 'com.orbitdesk.app'
-$apk = Join-Path $PSScriptRoot 'dist\OrbitDesk-0.6.1-pico-arm64.apk'
+$apk = Join-Path $PSScriptRoot 'dist\OrbitDesk-0.7.0-pico-arm64.apk'
 if (Test-Path 'D:\PicoEnv\pico-home\6.3\emulator') {
     $env:PICO_HOME = 'D:\PicoEnv\pico-home'
     $env:PICO_EMULATOR_HOME = 'D:\PicoEnv\emulator'
@@ -40,7 +40,7 @@ if ((adb -s $device emu avd name | Select-Object -First 1) -ne $avd) {throw "Exp
 $installed = adb -s $device shell pm path $app
 if ($Install -or !$installed) {
     if (!(Get-OrbitEmulator $device)) {throw 'Emulator not available.'}
-    if ((Get-FileHash -LiteralPath $apk).Hash -ne 'AC7C7C5D7A8E7BB9A818D26D2E47F99F7B50A76543854017753AA81BC34A1617') {
+    if ((Get-FileHash -LiteralPath $apk).Hash -ne '8AC0D790298852A1C6F9EC903C9FA2990C71C092A1D7B1C96D76E44941DCAC4C') {
         throw 'Unexpected preview package hash.'
     }
     $result = pico-cli app install $apk --device $device --replace --format json | ConvertFrom-Json

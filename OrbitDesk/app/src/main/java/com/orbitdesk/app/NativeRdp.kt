@@ -11,7 +11,7 @@ class NativeRdp(
     private val displayReady: (Boolean) -> Unit
 ) : InputTarget {
     external fun run(host: String, port: Int, username: String, domain: String, password: ByteArray,
-                     width: Int, height: Int, screens: Int): Int
+                     width: Int, height: Int, screens: Int, desktopScale: Int): Int
     external fun resize(width: Int, height: Int, screens: Int): Boolean
     external fun stop()
     external override fun pointer(flags: Int, horizontal: Int, vertical: Int)
